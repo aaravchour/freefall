@@ -38,6 +38,7 @@ flowchart LR
 | `Sources/Freefall/` | The app |
 | `Agent.swift` | The orchestrator: turn loop, interruption, executing actions, confirmation gate, retries, timing. |
 | `AnthropicClient.swift` | `URLSession` streaming client. There's no official Swift SDK. |
+| `Credentials.swift` | Picks the credential for each request: `ANTHROPIC_API_KEY`, then a key saved in the Keychain, then a browser sign-in from `ant auth login`. A sign-in's short-lived token comes from `ant auth print-credentials --access-token`, is cached for 5 minutes, sent as `Authorization: Bearer`, and fetched again after a 401. |
 | `ScreenCapturer.swift` | `SCScreenshotManager` capture that leaves out Freefall's own windows. Also produces zoomed captures. |
 | `UITreeReader.swift` | Turns the AX tree into a compact text list for `read_ui`. Also hit-tests clicks for the safety gate. |
 | `Actuator.swift` | CGEvent mouse, scroll, typing, key combos. |

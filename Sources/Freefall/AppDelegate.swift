@@ -21,8 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Permissions.requestAll()
-        if APIKeyStore.load() == nil {
-            menuBar.promptForAPIKey()
+        if agent.credentials.source == .none {
+            menuBar.promptForSignIn()
         }
         agent.start()
     }

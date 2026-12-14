@@ -53,7 +53,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         effortItem.submenu = effortMenu
         menu.addItem(effortItem)
-        add("Set Anthropic API Key…", #selector(setAPIKey))
+        menu.addItem(.separator())
+
+        let account = NSMenuItem(title: accountStatus, action: nil, keyEquivalent: "")
+        account.isEnabled = false
+        menu.addItem(account)
+        add("Sign In with Browser…", #selector(signInWithBrowser))
+        add("Set API Key…", #selector(setAPIKey))
+        if APIKeyStore.keychainKey() != nil {
+            add("Remove Saved API Key", #selector(removeAPIKey))
+        }
         menu.addItem(.separator())
 
         let permissions = NSMenuItem(title: Permissions.summary, action: nil, keyEquivalent: "")
@@ -89,6 +98,41 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func setAPIKey() { promptForAPIKey() }
+    @objc private func signInWithBrowser() { CredentialProvider.startBrowserSignIn() }
+
+    @objc private func removeAPIKey() {
+        APIKeyStore.delete()
+        agent.credentials.invalidate()
+    }
+
+    private var accountStatus: String {
+        switch agent.credentials.source {
+        case .environmentKey: "Using ANTHROPIC_API_KEY from the environment"
+        case .keychainKey: "Using your saved API key"
+        case .antSignIn: "Using your Anthropic Console sign-in"
+        case .none: "Not signed in"
+        }
+    }
+
+    /// First launch with no credential: offer browser sign-in or a pasted key.
+    func promptForSignIn() {
+        let alert = NSAlert()
+        alert.messageText = "Connect Freefall to Claude"
+        alert.informativeText = """
+        Sign in with your browser using Anthropic's ant CLI, or paste an API key. \
+        Either way, usage is billed to your Claude Console account (platform.claude.com). \
+        A Claude.ai or Claude Code subscription can't be used.
+        """
+        alert.addButton(withTitle: "Sign In with Browser")
+        alert.addButton(withTitle: "Paste API Key")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: CredentialProvider.startBrowserSignIn()
+        case .alertSecondButtonReturn: promptForAPIKey()
+        default: break
+        }
+    }
 
     func promptForAPIKey() {
         let alert = NSAlert()

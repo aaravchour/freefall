@@ -18,7 +18,7 @@ It runs on Claude through the Anthropic API, using the computer-use toolset, wit
 
 - macOS 14 Sonoma or later (Apple silicon or Intel)
 - Xcode 16 or later (Swift 6 toolchain) to build
-- An [Anthropic API key](https://platform.claude.com/). Freefall uses `claude-opus-5-5`, in fast mode by default, and you pay for usage on your own key. See [Costs](#costs).
+- A [Claude Console](https://platform.claude.com/) account. Connect it by signing in through your browser or with an API key; see [Connect to Claude](#connect-to-claude). Freefall uses `claude-opus-5-5`, in fast mode by default, and usage is billed to your Console account. See [Costs](#costs).
 
 ## Install
 
@@ -31,7 +31,7 @@ open dist/Freefall.app
 
 On first launch:
 
-1. **Paste your API key** when asked. It's stored in your macOS Keychain. You can change it later from the menu-bar icon.
+1. **Connect to Claude** when asked. See [Connect to Claude](#connect-to-claude).
 2. **Grant permissions** in System Settings → Privacy & Security:
    - **Accessibility**, to click and type
    - **Screen Recording**, to see the screen
@@ -39,6 +39,26 @@ On first launch:
 3. Relaunch Freefall after granting Screen Recording. macOS requires this.
 
 > The build script signs the app ad hoc, so macOS may ask for the permissions again after a rebuild. To avoid that, sign with your own certificate: `SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" scripts/build-app.sh`.
+
+## Connect to Claude
+
+Choose one of these. Both bill your Claude Console account.
+
+- **Sign in with your browser (no key to manage).** Install Anthropic's `ant` CLI, then choose **Sign In with Browser…** from the menu-bar icon. A Terminal window opens and runs `ant auth login`, and you approve the sign-in in your browser.
+  ```bash
+  brew install anthropics/tap/ant
+  ```
+  Freefall asks `ant` for a short-lived token whenever it needs one (`ant auth print-credentials --access-token`). It never reads ant's credential files itself. The sign-in lasts a few weeks. When it runs out, sign in again.
+- **Paste an API key.** Create one at [platform.claude.com](https://platform.claude.com/), choose **Set API Key…**, and paste it. It's stored in your macOS Keychain.
+
+If more than one is available, Freefall uses them in this order:
+1. `ANTHROPIC_API_KEY` in the environment
+2. a saved API key
+3. the browser sign-in
+
+To switch from a saved key to the browser sign-in, choose **Remove Saved API Key**.
+
+> A Claude.ai or Claude Code subscription (Pro, Max) can't power Freefall. Anthropic doesn't allow third-party apps to use claude.ai sign-in or subscription limits. Max, Ultra and Team plans include monthly API credits, which you can link to a Console organization from claude.ai under Settings → Billing.
 
 ## Use
 
@@ -80,7 +100,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 - **Audio never leaves your Mac.** Speech recognition runs on-device, and Freefall saves no audio.
 - **Screenshots are sent to the Anthropic API** while Freefall works on a request, and only then. Nothing is written to disk. See [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy) for how the API handles data.
 - Freefall's own windows (the overlay and the status pill) are left out of screenshots.
-- Your API key is stored in the macOS Keychain.
+- An API key is stored in the macOS Keychain. A browser sign-in stays in `ant`'s own store, and Freefall only asks `ant` for a short-lived token.
 
 ## Safety
 

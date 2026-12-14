@@ -41,14 +41,35 @@ public enum RequestBuilder {
         return body
     }
 
-    public static func headers(apiKey: String, settings: AgentSettings) -> [String: String] {
+    public static func headers(credential: Credential, settings: AgentSettings) -> [String: String] {
         var headers = [
             "content-type": "application/json",
-            "x-api-key": apiKey,
             "anthropic-version": apiVersion,
             "accept": "text/event-stream",
         ]
+        switch credential {
+        case let .apiKey(key):
+            headers["x-api-key"] = key
+        case let .bearer(token, _):
+            // Tokens from `ant auth login` go in Authorization, not x-api-key.
+            headers["authorization"] = "Bearer \(token)"
+        }
         if settings.useFallbacks { headers["anthropic-beta"] = fallbackBeta }
         return headers
+    }
+}
+
+/// How Freefall authenticates to the Claude API.
+public enum Credential: Equatable, Sendable {
+    /// A Console API key, from the environment or the Keychain.
+    case apiKey(String)
+    /// A short-lived OAuth access token from `ant auth login`, and where it came from.
+    case bearer(String, source: String)
+
+    public var label: String {
+        switch self {
+        case .apiKey: "API key"
+        case let .bearer(_, source): source
+        }
     }
 }

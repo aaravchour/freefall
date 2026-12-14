@@ -2,17 +2,20 @@ import Foundation
 import FreefallCore
 import Security
 
-/// The Anthropic API key lives in the macOS Keychain, never in a file.
+/// An Anthropic API key, kept in the macOS Keychain, never in a file.
 /// `ANTHROPIC_API_KEY` in the environment takes precedence (handy when running
-/// from a terminal during development).
+/// from a terminal during development). See `CredentialProvider` for the
+/// browser sign-in alternative.
 enum APIKeyStore {
     private static let service = "dev.freefall.app"
     private static let account = "anthropic-api-key"
 
-    static func load() -> String? {
-        if let env = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !env.isEmpty {
-            return env
-        }
+    static func environmentKey() -> String? {
+        guard let env = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !env.isEmpty else { return nil }
+        return env
+    }
+
+    static func keychainKey() -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -38,6 +41,15 @@ enum APIKeyStore {
         add[kSecValueData as String] = Data(key.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func delete() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 }
 

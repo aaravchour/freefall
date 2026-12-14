@@ -131,14 +131,14 @@ final class RequestBuilderTests: XCTestCase {
         XCTAssertEqual(body["fallbacks"] as? String, "default")
         XCTAssertEqual((body["output_config"] as? JSONObject)?["effort"] as? String, "low")
         XCTAssertNotNil(body["cache_control"])
-        XCTAssertEqual(RequestBuilder.headers(apiKey: "k", settings: s)["anthropic-beta"], RequestBuilder.fallbackBeta)
+        XCTAssertEqual(RequestBuilder.headers(credential: .apiKey("k"), settings: s)["anthropic-beta"], RequestBuilder.fallbackBeta)
 
         s.fastMode = false
         s.useFallbacks = false
         let plain = RequestBuilder.body(settings: s, messages: [])
         XCTAssertNil(plain["speed"])
         XCTAssertNil(plain["fallbacks"])
-        XCTAssertNil(RequestBuilder.headers(apiKey: "k", settings: s)["anthropic-beta"])
+        XCTAssertNil(RequestBuilder.headers(credential: .apiKey("k"), settings: s)["anthropic-beta"])
     }
 
     func testToolsetEntryAndStrictCustomTools() {
@@ -164,5 +164,15 @@ final class RequestBuilderTests: XCTestCase {
         XCTAssertEqual(ToolResults.notExecuted(for: computer)["content"] as? String, ToolResults.notExecutedComputer)
         let withImage = ToolResults.appending(ToolResults.image(base64: "A"), to: ToolResults.result(for: computer, content: "OK"))
         XCTAssertEqual((withImage["content"] as? [JSONObject])?.count, 2)
+    }
+
+    func testCredentialHeaders() {
+        let s = AgentSettings()
+        let key = RequestBuilder.headers(credential: .apiKey("sk-test"), settings: s)
+        XCTAssertEqual(key["x-api-key"], "sk-test")
+        XCTAssertNil(key["authorization"])
+        let token = RequestBuilder.headers(credential: .bearer("tok", source: "ant"), settings: s)
+        XCTAssertEqual(token["authorization"], "Bearer tok")
+        XCTAssertNil(token["x-api-key"])
     }
 }

@@ -22,6 +22,7 @@ final class Agent {
     private let actuator = Actuator()
     private let uiTree = UITreeReader()
     private let client = AnthropicClient()
+    let credentials = CredentialProvider()
     private let log = Logger(subsystem: "dev.freefall.app", category: "agent")
 
     var settings = SettingsStore.load() {
@@ -146,8 +147,9 @@ final class Agent {
                 phase = speech.isRunning ? .listening : .off
             }
         }
-        guard let apiKey = APIKeyStore.load() else {
-            pill.setDetail("Add your Anthropic API key from the menu bar icon.")
+        guard await credentials.current() != nil else {
+            pill.setDetail("Sign in or add an API key from the menu bar icon.")
+            speaker.say("I'm not signed in yet. Use the menu bar icon to sign in.")
             return
         }
 
@@ -170,7 +172,7 @@ final class Agent {
 
         for _ in 0..<Self.maxStepsPerRequest {
             guard !Task.isCancelled else { return }
-            guard let outcome = await step(apiKey: apiKey) else { return }
+            guard let outcome = await step() else { return }
             if !outcome { return }
         }
         speaker.say("I've taken a lot of steps on this. Tell me if you want me to keep going.")
@@ -178,7 +180,7 @@ final class Agent {
 
     /// One model request. Returns true to keep looping, false when the turn is
     /// done, nil when it was cancelled or failed.
-    private func step(apiKey: String) async -> Bool? {
+    private func step() async -> Bool? {
         phase = .thinking
         executedThisTurn = []
         modelText = ""
@@ -194,7 +196,7 @@ final class Agent {
 
         let accumulator: StreamAccumulator
         do {
-            accumulator = try await requestWithRetry(apiKey: apiKey, settings: settings) { block, valid in
+            accumulator = try await requestWithRetry(settings: settings) { block, valid in
                 if firstBlockAt == nil { firstBlockAt = Date() }
                 guard block["type"] as? String == "tool_use" else { return }
                 if batchFailed {
@@ -251,17 +253,26 @@ final class Agent {
         }
     }
 
-    private func requestWithRetry(apiKey: String, settings: AgentSettings,
+    private func requestWithRetry(settings: AgentSettings,
                                   onBlock: (JSONObject, Bool) async -> Void,
                                   onText: (String) -> Void) async throws -> StreamAccumulator {
         var settings = settings
         for attempt in 0..<3 {
+            // Ask each time: a browser sign-in's token is short-lived.
+            guard let credential = await credentials.current() else {
+                throw APIError(status: 401, type: "not_signed_in", message: "No API key or sign-in found.")
+            }
             do {
                 let body = RequestBuilder.body(settings: settings, messages: conversation.messages)
-                let headers = RequestBuilder.headers(apiKey: apiKey, settings: settings)
+                let headers = RequestBuilder.headers(credential: credential, settings: settings)
                 return try await client.stream(body: body, headers: headers, onBlock: onBlock, onText: onText)
             } catch let error as APIError where attempt < 2 {
                 let message = error.message.lowercased()
+                if error.status == 401, case .bearer = credential {
+                    // The cached token may have just expired; ant refreshes it on the next ask.
+                    credentials.invalidate()
+                    continue
+                }
                 if settings.fastMode, error.status == 429 || message.contains("speed") || message.contains("fast") {
                     // Fast mode has its own rate limit; fall back to standard speed for a while.
                     settings.fastMode = false
@@ -286,8 +297,8 @@ final class Agent {
     private func report(_ error: Error) {
         log.error("\(error.localizedDescription, privacy: .public)")
         if let api = error as? APIError, api.status == 401 {
-            pill.setDetail("Your API key was rejected. Set it again from the menu bar icon.")
-            speaker.say("My API key was rejected.")
+            pill.setDetail("Not signed in, or the sign-in was rejected. Fix it from the menu bar icon.")
+            speaker.say("I couldn't sign in to the Claude API.")
         } else {
             pill.setDetail("Error: \(error.localizedDescription)")
             speaker.say("Something went wrong talking to the model.")
