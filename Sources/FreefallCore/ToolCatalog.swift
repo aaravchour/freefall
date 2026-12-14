@@ -10,6 +10,7 @@ public enum ToolCatalog {
     public static let openApp = "open_app"
     public static let say = "say"
     public static let requestConfirmation = "request_confirmation"
+    public static let taskDone = "task_done"
 
     public static let overlayColors = ["red", "orange", "yellow", "green", "blue", "purple", "white", "black"]
     public static let overlayKinds = ["text", "box", "arrow", "highlight"]
@@ -53,6 +54,9 @@ public enum ToolCatalog {
             custom(requestConfirmation,
                    "Ask the user to approve an irreversible or outward-facing action (sending, posting, buying, paying, deleting, submitting) before doing it. Returns \"approved\" or \"denied\".",
                    properties: ["summary": ["type": "string", "description": "What you are about to do, e.g. \"send the email to Andrew\"."]]),
+            custom(taskDone,
+                   "Call this as the last tool call of a turn whose actions finish the task. Freefall runs the actions and then stops, without sending you another screenshot. Don't call it if you need to see the result to know the task worked.",
+                   properties: [:]),
         ]
     }
 

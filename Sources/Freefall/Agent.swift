@@ -40,6 +40,8 @@ final class Agent {
     private var modelText = ""
     /// Requests in a row where every action failed; stops runaway retry loops.
     private var failedSteps = 0
+    /// Set when the model calls task_done; the turn ends without another request.
+    private var taskDone = false
     private var stepCount = 0
 
     private(set) var phase: Phase = .off {
@@ -207,6 +209,7 @@ final class Agent {
         phase = .thinking
         pill.setDetail(stepCount == 0 ? "" : "step \(stepCount + 1)")
         executedThisTurn = []
+        taskDone = false
         stepCount += 1
         modelText = ""
         let started = Date()
@@ -214,6 +217,7 @@ final class Agent {
         var results: [JSONObject] = []
         var batchFailed = false
         var lastComputerAction: String?
+        var calledTools: [String] = []
 
         var settings = self.settings
         if Date() < fastModePausedUntil { settings.fastMode = false }
@@ -232,7 +236,12 @@ final class Agent {
                 let result = await self.execute(block, inputValid: valid)
                 results.append(result)
                 if result["is_error"] as? Bool == true { batchFailed = true }
-                if block["toolset_name"] != nil { lastComputerAction = block["name"] as? String }
+                let toolName = block["name"] as? String ?? ""
+                calledTools.append(toolName)
+                // Actions that change the screen get a fresh screenshot afterwards.
+                if block["toolset_name"] != nil || Self.screenChangingTools.contains(toolName) {
+                    lastComputerAction = toolName
+                }
                 self.phase = .thinking
             } onText: { text in
                 self.modelText += text
@@ -250,7 +259,7 @@ final class Agent {
 
         // The full reply arrived: record it and its results together, so the
         // history never ends on an unanswered tool call.
-        if !results.isEmpty, !batchFailed, let last = lastComputerAction,
+        if !results.isEmpty, !batchFailed, !taskDone, let last = lastComputerAction,
            !["screenshot", "zoom"].contains(last), let shot = try? await captureScreen() {
             results[results.count - 1] = ToolResults.appending(ToolResults.image(base64: shot.base64), to: results[results.count - 1])
         }
@@ -265,7 +274,7 @@ final class Agent {
         let cached = accumulator.usage["cache_read_input_tokens"] as? Int ?? 0
         lastTiming = String(format: "Last request: first block %.2fs, total %.2fs, %d actions, %d cached tokens",
                             first, total, results.count, cached)
-        log.notice("Step \(self.stepCount): stop=\(accumulator.stopReason ?? "none", privacy: .public) \(self.lastTiming, privacy: .public)")
+        log.notice("Step \(self.stepCount) tools=[\(calledTools.joined(separator: ","), privacy: .public)]: stop=\(accumulator.stopReason ?? "none", privacy: .public) \(self.lastTiming, privacy: .public)")
         onChange?()
 
         if failedSteps >= 3 {
@@ -273,6 +282,16 @@ final class Agent {
             log.error("Stopping after 3 failed steps: \(reason, privacy: .public)")
             pill.setDetail("Stopped: actions keep failing (\(reason))")
             speaker.say("I keep running into errors, so I've stopped. \(reason)")
+            return false
+        }
+
+        if taskDone && !batchFailed {
+            log.notice("Task marked done by the model")
+            return false
+        }
+        // A reply that only talks (or draws) is a report or a question for the
+        // user: running another request would just come back with "done".
+        if !calledTools.isEmpty, !batchFailed, calledTools.allSatisfy(Self.talkOnlyTools.contains) {
             return false
         }
 
@@ -289,10 +308,22 @@ final class Agent {
         }
     }
 
+    private static let screenChangingTools: Set<String> = [ToolCatalog.openApp, ToolCatalog.pressElement]
+    private static let talkOnlyTools: Set<String> = [ToolCatalog.say, ToolCatalog.taskDone, ToolCatalog.overlayDraw, ToolCatalog.overlayClear]
+
+    private static let retryableNetworkErrors: Set<URLError.Code> = [
+        .networkConnectionLost, .timedOut, .cannotConnectToHost, .secureConnectionFailed,
+    ]
+
     private func requestWithRetry(settings: AgentSettings,
                                   onBlock: (JSONObject, Bool) async -> Void,
                                   onText: (String) -> Void) async throws -> StreamAccumulator {
         var settings = settings
+        var streamedAnything = false
+        let onBlock: (JSONObject, Bool) async -> Void = { block, valid in
+            streamedAnything = true
+            await onBlock(block, valid)
+        }
         for attempt in 0..<3 {
             // Ask each time: a browser sign-in's token is short-lived.
             guard let credential = await credentials.current() else {
@@ -302,6 +333,12 @@ final class Agent {
                 let body = RequestBuilder.body(settings: settings, messages: conversation.messages)
                 let headers = RequestBuilder.headers(credential: credential, settings: settings)
                 return try await client.stream(body: body, headers: headers, onBlock: onBlock, onText: onText)
+            } catch let error as URLError where attempt < 2 && !streamedAnything && Self.retryableNetworkErrors.contains(error.code) {
+                // Usually a pooled connection that went stale (for example after an
+                // interrupted request). Nothing ran yet, so sending again is safe.
+                log.notice("Retrying after network error: \(error.localizedDescription, privacy: .public)")
+                try await Task.sleep(nanoseconds: 300_000_000)
+                continue
             } catch let error as APIError where attempt < 2 {
                 let message = error.message.lowercased()
                 if error.status == 401, case .bearer = credential {
@@ -370,6 +407,10 @@ final class Agent {
             let content = try await perform(name, input, isComputer: call["toolset_name"] != nil)
             executedThisTurn.append(Self.describe(name, input))
             return ToolResults.result(for: call, content: content)
+        } catch is CancellationError {
+            // A new utterance interrupted this turn; not a failure.
+            log.notice("Action \(name, privacy: .public) interrupted")
+            return ToolResults.result(for: call, content: "Interrupted by the user.", isError: true)
         } catch {
             log.error("Action \(name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             return ToolResults.result(for: call, content: error.localizedDescription, isError: true)
@@ -407,6 +448,10 @@ final class Agent {
             guard !app.isEmpty else { throw ActionError("No app name given.") }
             guard !SafetyRules.isBlocked(appName: app) else { throw ActionError("Freefall doesn't open password managers.") }
             try await Self.openApp(named: app)
+            return "OK"
+
+        case ToolCatalog.taskDone:
+            taskDone = true
             return "OK"
 
         case ToolCatalog.say:

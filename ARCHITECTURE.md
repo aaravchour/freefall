@@ -73,7 +73,8 @@ Key rules:
 - **Model** defaults to Claude Haiku 5.5 with `thinking: {type: "disabled"}`, the shortest pause before acting. Sonnet 5.5 sends `thinking: {type: "between_tools"}`. Opus 5.5 always thinks, so for it effort is the latency control. Haiku 5.5 has no server-side refusal fallback, so `fallbacks` is only sent to Sonnet and Opus.
 - **Fast mode** (`speed: "fast"`, Opus 5.5 only). On a 429 or a speed error, Freefall turns it off for 5 minutes.
 - **Effort** defaults to `low`.
-- **Several actions per reply**, each run as soon as its block finishes streaming.
+- **Several actions per reply**, each run as soon as its block finishes streaming. The prompt asks the model to plan the whole sequence up front.
+- **`task_done`** lets the model finish a task in the same reply as its last action, saving the extra request that would only confirm it. Each request costs a few seconds before the first token, so round trips dominate latency.
 - **Screenshots are capped** at 1456 px on the long edge and about 1.15 MP, and sent as JPEG.
 - **Timing:** the time to the first block and the total time of every request are logged through `os.Logger` (subsystem `dev.freefall.app`) and shown in the menu.
 

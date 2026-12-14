@@ -1,5 +1,8 @@
 import Foundation
 import FreefallCore
+import os
+
+private let timingLog = Logger(subsystem: "dev.freefall.app", category: "timing")
 
 struct APIError: LocalizedError {
     let status: Int
@@ -27,8 +30,11 @@ final class AnthropicClient {
         request.httpMethod = "POST"
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         request.httpBody = try JSONCoding.data(body)
+        let sent = Date()
+        let ms = { Int(Date().timeIntervalSince(sent) * 1000) }
 
         let (bytes, response) = try await session.bytes(for: request)
+        let headersAt = ms()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             var data = Data()
@@ -41,14 +47,18 @@ final class AnthropicClient {
 
         var parser = SSEParser()
         let accumulator = StreamAccumulator()
+        var firstTextAt: Int?
+        var firstBlockAt: Int?
         for try await line in bytes.lines {
             try Task.checkCancellation()
             guard let event = parser.feed(line) else { continue }
             for output in try accumulator.handle(event.data) {
                 switch output {
                 case let .blockCompleted(_, block, valid):
+                    if firstBlockAt == nil { firstBlockAt = ms() }
                     await onBlock(block, valid)
                 case let .textDelta(_, text):
+                    if firstTextAt == nil { firstTextAt = ms() }
                     onText(text)
                 case .messageStopped:
                     break
@@ -56,6 +66,10 @@ final class AnthropicClient {
             }
         }
         try Task.checkCancellation()
+        let types = accumulator.content.compactMap { $0["type"] as? String }.joined(separator: ",")
+        let model = body["model"] as? String ?? "?"
+        let thinking = (body["thinking"] as? JSONObject)?["type"] as? String ?? "default"
+        timingLog.notice("model=\(model, privacy: .public) thinking=\(thinking, privacy: .public) upload=\(request.httpBody?.count ?? 0)B headers=\(headersAt)ms firstText=\(firstTextAt ?? -1)ms firstBlock=\(firstBlockAt ?? -1)ms done=\(ms())ms blocks=[\(types, privacy: .public)]")
         guard accumulator.stopped else {
             throw APIError(status: 0, type: "stream_ended", message: "The response stream ended early.")
         }
