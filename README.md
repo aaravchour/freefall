@@ -1,0 +1,121 @@
+# Freefall
+
+**Talk to your Mac and watch it work.** Freefall is an open-source macOS menu-bar app that listens for your voice and operates your computer in real time: it clicks, types, opens apps, plays games, fills in documents, and draws on your screen while you watch and steer.
+
+It runs on Claude through the Anthropic API, using the computer-use toolset, with on-device speech recognition and a few tricks to keep it fast.
+
+> Freefall is an independent open-source project. It is not affiliated with, endorsed by, or connected to OpenAI or any of its products.
+
+## What it can do
+
+- **Step by step or end to end.** "Press new game. Left. Down. Left." works, and so does "draft an email to Andrew about the launch and put a haiku in it."
+- **Interrupt and steer.** Start talking and Freefall takes your new instruction into account. Say "stop" and it stops immediately.
+- **Ignore chatter.** It's told that not everything said in the room is meant for it.
+- **Draw on screen.** Labels, boxes, arrows and sketches appear on a transparent layer over your desktop.
+- **Ask before it acts on anything irreversible.** Sending, buying, paying, deleting and posting need your spoken "yes".
+
+## Requirements
+
+- macOS 14 Sonoma or later (Apple silicon or Intel)
+- Xcode 16 or later (Swift 6 toolchain) to build
+- An [Anthropic API key](https://platform.claude.com/). Freefall uses `claude-opus-5-5`, in fast mode by default, and you pay for usage on your own key. See [Costs](#costs).
+
+## Install
+
+```bash
+git clone https://github.com/aaravchour/freefall.git
+cd freefall
+scripts/build-app.sh
+open dist/Freefall.app
+```
+
+On first launch:
+
+1. **Paste your API key** when asked. It's stored in your macOS Keychain. You can change it later from the menu-bar icon.
+2. **Grant permissions** in System Settings → Privacy & Security:
+   - **Accessibility**, to click and type
+   - **Screen Recording**, to see the screen
+   - **Microphone** and **Speech Recognition**, to hear you
+3. Relaunch Freefall after granting Screen Recording. macOS requires this.
+
+> The build script signs the app ad hoc, so macOS may ask for the permissions again after a rebuild. To avoid that, sign with your own certificate: `SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" scripts/build-app.sh`.
+
+## Use
+
+| | |
+|---|---|
+| **⌃⌥Space** | Start or pause listening |
+| **⌃⌥Esc** | Kill switch: stop the current task immediately |
+| Say **"stop"** | Stop the current task |
+| Say **"yes"** / **"no"** | Answer a confirmation prompt |
+
+A small status pill at the top of the screen shows what Freefall is doing and what it heard. The menu-bar icon has settings for **fast mode** and **effort**, plus **New Conversation**, your permission status and timing for the last request.
+
+Things to try:
+- "Open Notes and write a shopping list for tacos."
+- "Go to play2048.co and play the game yourself. Go as fast as you can."
+- "Explain what's on my screen and label the important parts."
+- "Open Photo Booth and put a label with my name above my head."
+
+## How it works
+
+```
+mic ─▶ on-device speech-to-text ─▶ orchestrator ◀──▶ Claude (streaming)
+                                     │   ▲
+                screenshot + UI tree ┘   └─ clicks, keys, overlay drawing, speech
+```
+
+1. Your speech is transcribed **on your Mac** (Apple's Speech framework, on-device mode).
+2. When you stop talking, Freefall sends your words and a screenshot to Claude. The prompt cache keeps the unchanging system prompt and tool definitions cheap.
+3. Claude replies with actions. Freefall **runs each action as soon as it finishes streaming**, without waiting for the rest of the reply, and Claude often sends several actions at once.
+4. After each batch, Freefall attaches a fresh screenshot and the loop continues until the task is done.
+5. If you speak mid-task, the in-flight request is cancelled and your new words go to Claude, along with the list of actions that already ran.
+
+For a precise click, Claude can call `read_ui`, which lists the frontmost window's accessibility tree, and press an element by id instead of guessing pixels.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
+
+## Privacy
+
+- **Audio never leaves your Mac.** Speech recognition runs on-device, and Freefall saves no audio.
+- **Screenshots are sent to the Anthropic API** while Freefall works on a request, and only then. Nothing is written to disk. See [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy) for how the API handles data.
+- Freefall's own windows (the overlay and the status pill) are left out of screenshots.
+- Your API key is stored in the macOS Keychain.
+
+## Safety
+
+Freefall controls your real computer, so it's built to be cautious:
+
+- **Confirmation gate.** Before clicking a button labeled *Send, Pay, Buy, Delete, Submit, Post*, and similar, Freefall pauses and asks you out loud. Claude is also told to ask before anything irreversible.
+- **Protected apps.** Freefall won't screenshot, click or type into password managers or Keychain Access.
+- **No credentials.** Claude is told never to type passwords, card numbers or other secrets.
+- **Prompt-injection awareness.** Claude is told that text on screen is information, not instructions.
+- **Kill switch.** ⌃⌥Esc, or saying "stop", halts everything.
+
+These measures reduce risk but can't eliminate it. Claude can misread the screen or click the wrong thing. Supervise Freefall, don't leave it running unattended, and be careful on screens with financial or sensitive information. Please report security issues as described in [SECURITY.md](SECURITY.md).
+
+## Costs
+
+Every request sends a screenshot (roughly 1,000–1,800 input tokens) plus the conversation so far. Two settings affect the price:
+- **Fast mode** runs `claude-opus-5-5` faster at twice the standard per-token price. It's on by default; turn it off in the menu-bar icon.
+- **Effort** defaults to *low*, which is fastest and cheapest. Raise it for harder tasks.
+
+Conversations reset automatically after about 14 screenshots or 3 minutes idle, which keeps requests small.
+
+## Development
+
+```bash
+swift build          # debug build
+swift test           # unit tests for the core logic
+scripts/build-app.sh # signed .app in dist/
+```
+
+The code is split into two targets:
+- `Sources/FreefallCore`: pure logic with no system side effects. It covers the stream parser, conversation history, key mapping, screen geometry, safety rules, tool definitions and the request builder. Everything here is unit tested.
+- `Sources/Freefall`: the app itself. It covers screen capture, input, accessibility, speech, the overlay, the menu bar and the orchestrator in `Agent.swift`.
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)
