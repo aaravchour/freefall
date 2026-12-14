@@ -3,8 +3,10 @@
 #
 # macOS ties privacy permissions (Accessibility, Screen Recording, Microphone)
 # to the app's code signature. An ad-hoc signature changes on every build, so
-# you'd have to grant permissions again after each rebuild. To avoid that, sign
-# with a stable identity:  SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" scripts/build-app.sh
+# permissions would have to be granted again after each rebuild. The script
+# therefore signs with your Apple Development certificate when one is installed
+# (any free Apple ID set up in Xcode has one), and falls back to ad hoc otherwise.
+# Pick a specific identity with:  SIGN_IDENTITY="Apple Development: …" scripts/build-app.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -19,8 +21,18 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Freefall"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)"
+fi
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  SIGN_IDENTITY="-"
+  echo "warning: no Apple Development certificate found; signing ad hoc."
+  echo "         macOS will ask for permissions again after every rebuild."
+fi
+
 codesign --force --options runtime --entitlements Resources/Freefall.entitlements \
-  --sign "${SIGN_IDENTITY:--}" "$APP"
+  --sign "$SIGN_IDENTITY" "$APP"
 
 echo "Built $APP"
 echo "Run it with:  open $APP"

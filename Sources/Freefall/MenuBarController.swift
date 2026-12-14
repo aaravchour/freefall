@@ -6,6 +6,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let agent: Agent
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    var onShowSetup: (() -> Void)?
 
     init(agent: Agent) {
         self.agent = agent
@@ -68,9 +69,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let permissions = NSMenuItem(title: Permissions.summary, action: nil, keyEquivalent: "")
         permissions.isEnabled = false
         menu.addItem(permissions)
-        if !Permissions.allGranted {
-            add("Open Privacy Settings…", #selector(openPrivacy))
-        }
+        add(Permissions.allGranted ? "Setup Guide…" : "Finish Setup…", #selector(showSetup))
         let timing = NSMenuItem(title: agent.lastTiming, action: nil, keyEquivalent: "")
         timing.isEnabled = false
         menu.addItem(timing)
@@ -90,7 +89,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func stopTask() { agent.stopTask(reason: "Stopped.") }
     @objc private func newConversation() { agent.newConversation() }
     @objc private func toggleFastMode() { agent.settings.fastMode.toggle() }
-    @objc private func openPrivacy() { Permissions.openSettings() }
+    @objc private func showSetup() { onShowSetup?() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func setEffort(_ sender: NSMenuItem) {
@@ -111,26 +110,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         case .keychainKey: "Using your saved API key"
         case .antSignIn: "Using your Anthropic Console sign-in"
         case .none: "Not signed in"
-        }
-    }
-
-    /// First launch with no credential: offer browser sign-in or a pasted key.
-    func promptForSignIn() {
-        let alert = NSAlert()
-        alert.messageText = "Connect Freefall to Claude"
-        alert.informativeText = """
-        Sign in with your browser using Anthropic's ant CLI, or paste an API key. \
-        Either way, usage is billed to your Claude Console account (platform.claude.com). \
-        A Claude.ai or Claude Code subscription can't be used.
-        """
-        alert.addButton(withTitle: "Sign In with Browser")
-        alert.addButton(withTitle: "Paste API Key")
-        alert.addButton(withTitle: "Later")
-        NSApp.activate(ignoringOtherApps: true)
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: CredentialProvider.startBrowserSignIn()
-        case .alertSecondButtonReturn: promptForAPIKey()
-        default: break
         }
     }
 

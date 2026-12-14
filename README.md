@@ -29,16 +29,16 @@ scripts/build-app.sh
 open dist/Freefall.app
 ```
 
-On first launch:
+On first launch, a setup window walks you through each step one at a time and shows each one's status as you go:
 
-1. **Connect to Claude** when asked. See [Connect to Claude](#connect-to-claude).
-2. **Grant permissions** in System Settings → Privacy & Security:
-   - **Accessibility**, to click and type
-   - **Screen Recording**, to see the screen
-   - **Microphone** and **Speech Recognition**, to hear you
-3. Relaunch Freefall after granting Screen Recording. macOS requires this.
+1. **Accessibility**, so Freefall can click and type
+2. **Screen Recording**, so it can see the screen. Freefall may need a restart to pick this up, and the window has a button for that.
+3. **Microphone** and **Speech Recognition**, so it can hear you
+4. **Connect to Claude**, with a browser sign-in or an API key. See [Connect to Claude](#connect-to-claude).
 
-> The build script signs the app ad hoc, so macOS may ask for the permissions again after a rebuild. To avoid that, sign with your own certificate: `SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" scripts/build-app.sh`.
+You can skip a step and come back to it later from the menu-bar icon (**Finish Setup…** or **Setup Guide…**). Freefall won't start a task without Accessibility and Screen Recording, and it opens setup instead.
+
+> macOS ties permissions to the app's signature. `build-app.sh` signs with your Apple Development certificate when one is installed (any Apple ID set up in Xcode has one), so permissions stay granted across rebuilds. Without a certificate it signs ad hoc, and macOS will ask again after every rebuild. To pick a certificate yourself, set `SIGN_IDENTITY`.
 
 ## Connect to Claude
 

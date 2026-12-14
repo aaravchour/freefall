@@ -43,6 +43,7 @@ flowchart LR
 | `UITreeReader.swift` | Turns the AX tree into a compact text list for `read_ui`. Also hit-tests clicks for the safety gate. |
 | `Actuator.swift` | CGEvent mouse, scroll, typing, key combos. |
 | `Speech.swift` | `SFSpeechRecognizer` (on-device) with partial results and end-of-speech detection. `AVSpeechSynthesizer` for replies, with the mic muted while it speaks. |
+| `SetupWindow.swift` | SwiftUI first-run setup: one page per permission, then the Claude connection. Shows live status (checked every second) and can relaunch Freefall so Screen Recording takes effect. |
 | `Overlay.swift`, `StatusPill.swift` | Click-through drawing layer and the status bubble. |
 | `MenuBarController.swift`, `HotKeys.swift`, `Permissions.swift`, `Storage.swift` | App shell: menu, global hotkeys, permission checks, API key in Keychain, settings. |
 
@@ -79,6 +80,7 @@ Key rules:
 
 - **Confirmation gate:** before clicking or pressing an element labeled send, pay, buy, delete, submit, post and similar, Freefall asks out loud and waits up to 30 s for "yes". If the model already asked with `request_confirmation` in the last 20 s, Freefall doesn't ask again.
 - **Protected apps:** password managers and Keychain Access are never screenshotted, clicked or typed into.
+- **Runaway guard:** a task won't start without Accessibility and Screen Recording, since every action would fail. If every action fails in 3 requests in a row, the turn stops and Freefall says why.
 - **Kill switch:** ⌃⌥Esc, or saying "stop", which interrupts as soon as it's heard.
 - **Refusals:** Freefall checks `stop_reason` and enables server-side `fallbacks: "default"`. If the account rejects fallbacks, it retries without them.
 - **Privacy:** audio stays on-device. Screenshots are only in memory and are sent to the API only during a task.

@@ -38,12 +38,17 @@ final class Agent {
     private var fastModePausedUntil = Date.distantPast
     private var fallbacksUnsupported = false
     private var modelText = ""
+    /// Requests in a row where every action failed; stops runaway retry loops.
+    private var failedSteps = 0
+    private var stepCount = 0
 
     private(set) var phase: Phase = .off {
         didSet { pill.setPhase(phase.rawValue); onChange?() }
     }
     private(set) var lastTiming = "No turns yet"
     var onChange: (() -> Void)?
+    /// Called when a task can't start because permissions are missing.
+    var onNeedsSetup: (() -> Void)?
 
     var isListening: Bool { speech.isRunning }
     var isBusy: Bool { turnTask != nil }
@@ -52,7 +57,12 @@ final class Agent {
 
     // MARK: - Listening
 
+    private var started = false
+
+    /// Wires up speech and starts listening. Safe to call more than once.
     func start() {
+        guard !started else { return }
+        started = true
         speech.onPartial = { [weak self] text in self?.heardPartial(text) }
         speech.onFinal = { [weak self] text in self?.heardFinal(text) }
         speaker.onSpeakingChanged = { [weak self] speaking in self?.speech.muted = speaking }
@@ -60,6 +70,7 @@ final class Agent {
     }
 
     func toggleListening() {
+        guard started else { return start() }
         setListening(!speech.isRunning)
     }
 
@@ -155,6 +166,17 @@ final class Agent {
 
         var carried: [String] = []
         if conversation.needsReset() { carried = conversation.reset() }
+        // Without these, every screenshot or click fails and the model just keeps retrying.
+        guard Permissions.screenRecording, Permissions.accessibility else {
+            log.error("Task not started: Screen Recording or Accessibility is missing")
+            pill.setDetail("Freefall needs Screen Recording and Accessibility. Opening setup…")
+            speaker.say("I need a couple of permissions first. I've opened the setup window.")
+            onNeedsSetup?()
+            return
+        }
+        failedSteps = 0
+        stepCount = 0
+        log.notice("Task: \(utterance, privacy: .private)")
         conversation.noteUtterance(utterance)
 
         var text = "[\(Self.clock.string(from: Date()))] "
@@ -182,7 +204,9 @@ final class Agent {
     /// done, nil when it was cancelled or failed.
     private func step() async -> Bool? {
         phase = .thinking
+        pill.setDetail(stepCount == 0 ? "" : "step \(stepCount + 1)")
         executedThisTurn = []
+        stepCount += 1
         modelText = ""
         let started = Date()
         var firstBlockAt: Date?
@@ -232,13 +256,24 @@ final class Agent {
         conversation.addAssistant(accumulator.content)
         if !results.isEmpty { conversation.addUser(results) }
 
+        let errors = results.filter { $0["is_error"] as? Bool == true }
+        failedSteps = !results.isEmpty && errors.count == results.count ? failedSteps + 1 : 0
+
         let total = Date().timeIntervalSince(started)
         let first = firstBlockAt.map { $0.timeIntervalSince(started) } ?? total
         let cached = accumulator.usage["cache_read_input_tokens"] as? Int ?? 0
         lastTiming = String(format: "Last request: first block %.2fs, total %.2fs, %d actions, %d cached tokens",
                             first, total, results.count, cached)
-        log.info("\(self.lastTiming, privacy: .public)")
+        log.notice("Step \(self.stepCount): stop=\(accumulator.stopReason ?? "none", privacy: .public) \(self.lastTiming, privacy: .public)")
         onChange?()
+
+        if failedSteps >= 3 {
+            let reason = (errors.first?["content"] as? String) ?? "the same error"
+            log.error("Stopping after 3 failed steps: \(reason, privacy: .public)")
+            pill.setDetail("Stopped: actions keep failing (\(reason))")
+            speaker.say("I keep running into errors, so I've stopped. \(reason)")
+            return false
+        }
 
         switch accumulator.stopReason {
         case "tool_use":
@@ -335,6 +370,7 @@ final class Agent {
             executedThisTurn.append(Self.describe(name, input))
             return ToolResults.result(for: call, content: content)
         } catch {
+            log.error("Action \(name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             return ToolResults.result(for: call, content: error.localizedDescription, isError: true)
         }
     }

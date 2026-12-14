@@ -5,10 +5,16 @@ import Carbon.HIToolbox
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var agent: Agent!
     private var menuBar: MenuBarController!
+    private var setup: SetupWindowController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         agent = Agent()
         menuBar = MenuBarController(agent: agent)
+        setup = SetupWindowController(credentials: agent.credentials) { [weak self] in
+            self?.agent.start()
+        }
+        menuBar.onShowSetup = { [weak self] in self?.setup.show() }
+        agent.onNeedsSetup = { [weak self] in self?.setup.show() }
 
         let controlOption = UInt32(controlKey | optionKey)
         // ⌃⌥Space: start or stop listening.
@@ -20,10 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.agent.stopTask(reason: "Stopped.") }
         }
 
-        Permissions.requestAll()
-        if agent.credentials.source == .none {
-            menuBar.promptForSignIn()
+        // Permissions are asked for one at a time in the setup window, not all at once.
+        if SetupModel.needsSetup(credentials: agent.credentials) {
+            setup.show()
+        } else {
+            agent.start()
         }
-        agent.start()
     }
 }
