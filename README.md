@@ -18,7 +18,7 @@ It runs on Claude through the Anthropic API, using the computer-use toolset, wit
 
 - macOS 14 Sonoma or later (Apple silicon or Intel)
 - Xcode 16 or later (Swift 6 toolchain) to build
-- A [Claude Console](https://platform.claude.com/) account. Connect it by signing in through your browser or with an API key; see [Connect to Claude](#connect-to-claude). Freefall uses `claude-opus-5-5`, in fast mode by default, and usage is billed to your Console account. See [Costs](#costs).
+- A [Claude Console](https://platform.claude.com/) account. Connect it by signing in through your browser or with an API key; see [Connect to Claude](#connect-to-claude). Freefall uses Claude Haiku 5.5 by default, and usage is billed to your Console account. See [Costs](#costs).
 
 ## Install
 
@@ -69,7 +69,21 @@ To switch from a saved key to the browser sign-in, choose **Remove Saved API Key
 | Say **"stop"** | Stop the current task |
 | Say **"yes"** / **"no"** | Answer a confirmation prompt |
 
-A small status pill at the top of the screen shows what Freefall is doing and what it heard. The menu-bar icon has settings for **fast mode** and **effort**, plus **New Conversation**, your permission status and timing for the last request.
+A small status pill at the top of the screen shows what Freefall is doing and what it heard. Freefall lives in the menu bar and appears in the Dock only while its setup window is open. The menu-bar icon has:
+- **Model**, **fast mode** and **effort** settings
+- **New Conversation**
+- your permission status, and **Setup Guide…**
+- timing for the last request
+
+**Model:** three choices, from fastest to most capable.
+
+| Model | Thinking | Good for |
+|---|---|---|
+| **Haiku 5.5** (default) | off | Quick, step-by-step commands; lowest latency and cost |
+| **Sonnet 5.5** | off between actions | Multi-step tasks that need more judgment |
+| **Opus 5.5** | always on | The hardest tasks. Slower; fast mode is available here only. |
+
+Switching models starts a new conversation.
 
 Things to try:
 - "Open Notes and write a shopping list for tacos."
@@ -116,8 +130,9 @@ These measures reduce risk but can't eliminate it. Claude can misread the screen
 
 ## Costs
 
-Every request sends a screenshot (roughly 1,000–1,800 input tokens) plus the conversation so far. Two settings affect the price:
-- **Fast mode** runs `claude-opus-5-5` faster at twice the standard per-token price. It's on by default; turn it off in the menu-bar icon.
+Every request sends a screenshot (roughly 1,000–1,800 input tokens) plus the conversation so far. Three settings affect the price:
+- **Model:** Haiku 5.5, the default, costs a small fraction of Opus 5.5 per token. Sonnet 5.5 is in between.
+- **Fast mode** (Opus 5.5 only) runs faster at twice the standard per-token price.
 - **Effort** defaults to *low*, which is fastest and cheapest. Raise it for harder tasks.
 
 Conversations reset automatically after about 14 screenshots or 3 minutes idle, which keeps requests small.

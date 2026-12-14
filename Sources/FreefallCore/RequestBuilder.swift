@@ -1,18 +1,47 @@
 import Foundation
 
 public struct AgentSettings: Codable, Equatable, Sendable {
-    public var model: String = "claude-opus-5-5"
-    /// Thinking can't be turned off on Claude Opus 5.5; effort is the latency control.
+    /// Claude Haiku 5.5 by default: the fastest model, with thinking off.
+    public var model: String = "claude-haiku-5-5"
+    /// How much the model thinks and writes. On Claude Opus 5.5, whose thinking
+    /// can't be turned off, this is the main latency control.
     public var effort: String = "low"
     /// Fast mode: higher output speed at premium pricing.
     public var fastMode: Bool = true
     /// Server-side fallback when the model declines a request.
     public var useFallbacks: Bool = true
     public var maxTokens: Int = 16000
+    /// Bumped when defaults change, so settings saved by an older build (which
+    /// lack this field) are replaced with the new defaults.
+    public var version: Int = 2
 
     public init() {}
 
     public static let efforts = ["low", "medium", "high"]
+
+    /// Models offered in the menu: (id, menu title).
+    public static let models: [(id: String, title: String)] = [
+        ("claude-haiku-5-5", "Haiku 5.5: fastest, thinking off"),
+        ("claude-sonnet-5-5", "Sonnet 5.5: balanced, thinking off"),
+        ("claude-opus-5-5", "Opus 5.5: smartest, slower"),
+    ]
+
+    /// The `thinking` setting to send, or nil to leave the model's default.
+    /// Haiku 5.5 can turn thinking off entirely (at effort high or below);
+    /// Sonnet 5.5 turns it off with `between_tools`; Opus 5.5 always thinks.
+    public var thinking: JSONObject? {
+        switch model {
+        case "claude-haiku-5-5": ["type": "disabled"]
+        case "claude-sonnet-5-5": ["type": "between_tools"]
+        default: nil
+        }
+    }
+
+    /// Fast mode is offered on Claude Opus 5.5 only.
+    public var fastModeAvailable: Bool { model == "claude-opus-5-5" }
+
+    /// Claude Haiku 5.5 has no server-side refusal fallback and rejects `fallbacks`.
+    public var fallbacksAvailable: Bool { model != "claude-haiku-5-5" }
 }
 
 public enum RequestBuilder {
@@ -36,8 +65,9 @@ public enum RequestBuilder {
             // Also cache the growing conversation, up to its last block.
             "cache_control": ["type": "ephemeral"],
         ]
-        if settings.fastMode { body["speed"] = "fast" }
-        if settings.useFallbacks { body["fallbacks"] = "default" }
+        if let thinking = settings.thinking { body["thinking"] = thinking }
+        if settings.fastMode && settings.fastModeAvailable { body["speed"] = "fast" }
+        if settings.useFallbacks && settings.fallbacksAvailable { body["fallbacks"] = "default" }
         return body
     }
 
@@ -54,7 +84,7 @@ public enum RequestBuilder {
             // Tokens from `ant auth login` go in Authorization, not x-api-key.
             headers["authorization"] = "Bearer \(token)"
         }
-        if settings.useFallbacks { headers["anthropic-beta"] = fallbackBeta }
+        if settings.useFallbacks && settings.fallbacksAvailable { headers["anthropic-beta"] = fallbackBeta }
         return headers
     }
 }

@@ -24,6 +24,7 @@ final class SetupModel: ObservableObject {
     @Published private(set) var antInstalled = false
     @Published var apiKeyDraft = ""
     @Published var keySaved = false
+    @Published private(set) var accessibilityRequested = false
     /// Screen Recording often only takes effect after a relaunch.
     @Published private(set) var screenRequested = UserDefaults.standard.bool(forKey: "setupScreenRequested")
 
@@ -54,9 +55,22 @@ final class SetupModel: ObservableObject {
         !UserDefaults.standard.bool(forKey: completedKey) || !Permissions.allGranted || credentials.source == .none
     }
 
+    private var probing = false
+
     func refresh() {
-        accessibility = Permissions.accessibility
-        screen = Permissions.screenRecording
+        accessibility = accessibility || Permissions.accessibility
+        screen = screen || Permissions.screenRecording
+        // Double-check the two that a running app can report out of date.
+        if (!accessibility || !screen) && !probing {
+            probing = true
+            Task { [weak self] in
+                let fresh = await Permissions.freshStatus()
+                guard let self else { return }
+                self.probing = false
+                if fresh.accessibility { self.accessibility = true }
+                if fresh.screen { self.screen = true }
+            }
+        }
         microphone = Permissions.microphone
         speech = Permissions.speech
         credential = credentials.source
@@ -105,19 +119,41 @@ final class SetupModel: ObservableObject {
 
     // MARK: Permission requests
 
+    /// The first click shows macOS's own prompt (which has its own "Open System
+    /// Settings" button). Later clicks open System Settings directly. Never both
+    /// at once.
     func requestAccessibility() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        if !AXIsProcessTrustedWithOptions(options) {
+        accessibilityRequested = true
+        if Self.takeFirstPrompt("accessibility") {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        } else {
             Self.openPrivacyPane("Privacy_Accessibility")
         }
+        objectWillChange.send()
     }
 
     func requestScreen() {
         screenRequested = true
         UserDefaults.standard.set(true, forKey: "setupScreenRequested")
-        if !CGRequestScreenCaptureAccess() {
+        if Self.takeFirstPrompt("screen") {
+            _ = CGRequestScreenCaptureAccess()
+        } else {
             Self.openPrivacyPane("Privacy_ScreenCapture")
         }
+        objectWillChange.send()
+    }
+
+    func hasPrompted(_ name: String) -> Bool {
+        UserDefaults.standard.bool(forKey: "setupPrompted.\(name)")
+    }
+
+    /// True the first time it's called for `name`; false after that.
+    private static func takeFirstPrompt(_ name: String) -> Bool {
+        let key = "setupPrompted.\(name)"
+        guard !UserDefaults.standard.bool(forKey: key) else { return false }
+        UserDefaults.standard.set(true, forKey: key)
+        return true
     }
 
     func requestMicrophone() {
@@ -134,6 +170,29 @@ final class SetupModel: ObservableObject {
         } else {
             Self.openPrivacyPane("Privacy_SpeechRecognition")
         }
+    }
+
+    /// Removes Freefall's own entry for a privacy service, then asks again.
+    /// Needed when System Settings shows Freefall switched on but the switch
+    /// belongs to an earlier build with a different signature.
+    func resetPermission(_ service: String) {
+        let bundleID = Bundle.main.bundleIdentifier ?? "dev.freefall.app"
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        task.arguments = ["reset", service, bundleID]
+        UserDefaults.standard.removeObject(forKey: service == "Accessibility" ? "setupPrompted.accessibility" : "setupPrompted.screen")
+        task.terminationHandler = { _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch service {
+                case "Accessibility": self.requestAccessibility()
+                case "ScreenCapture": self.requestScreen()
+                default: break
+                }
+                self.refresh()
+            }
+        }
+        try? task.run()
     }
 
     func saveAPIKey() {
@@ -188,7 +247,14 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         self.onFinish = onFinish
     }
 
+    /// Freefall normally lives only in the menu bar. While a window is open it
+    /// also appears in the Dock and the app switcher, like a regular app.
+    private func setInDock(_ visible: Bool) {
+        NSApp.setActivationPolicy(visible ? .regular : .accessory)
+    }
+
     func show() {
+        setInDock(true)
         if let window {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -219,6 +285,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         self.window = nil
         window?.close()
         model = nil
+        setInDock(false)
         onFinish()
     }
 
@@ -228,6 +295,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         window = nil
         model?.stop()
         model = nil
+        setInDock(false)
         onFinish()
     }
 }
@@ -327,16 +395,24 @@ struct SetupView: View {
         case .welcome:
             WelcomeList()
         case .accessibility:
-            PermissionControls(granted: model.accessibility, buttonTitle: "Allow Accessibility",
-                               hint: "Turn on Freefall in the list that opens.", action: model.requestAccessibility)
+            VStack(spacing: 12) {
+                PermissionControls(granted: model.accessibility,
+                                   buttonTitle: model.hasPrompted("accessibility") ? "Open System Settings" : "Allow Accessibility",
+                                   hint: "Turn on Freefall in Privacy & Security → Accessibility.", action: model.requestAccessibility)
+                if (model.accessibilityRequested || model.hasPrompted("accessibility")) && !model.accessibility {
+                    StaleEntryHint { model.resetPermission("Accessibility") }
+                }
+            }
         case .screen:
             VStack(spacing: 12) {
-                PermissionControls(granted: model.screen, buttonTitle: "Allow Screen Recording",
-                                   hint: "Turn on Freefall in the list that opens.", action: model.requestScreen)
+                PermissionControls(granted: model.screen,
+                                   buttonTitle: model.hasPrompted("screen") ? "Open System Settings" : "Allow Screen Recording",
+                                   hint: "Turn on Freefall in Privacy & Security → Screen Recording.", action: model.requestScreen)
                 if model.screenRequested && !model.screen {
                     Button("Already turned it on? Restart Freefall", action: model.relaunch)
                         .buttonStyle(.link)
                         .font(.callout)
+                    StaleEntryHint { model.resetPermission("ScreenCapture") }
                 }
             }
         case .microphone:
@@ -466,6 +542,26 @@ private struct PermissionControls: View {
                 }
             }
         }
+    }
+}
+
+/// Shown when a permission still isn't detected after asking: the switch in
+/// System Settings may belong to an older build of Freefall.
+private struct StaleEntryHint: View {
+    let reset: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("Freefall is switched on in System Settings but this still says “Not allowed”? That switch belongs to an older build.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+            Button("Reset Freefall's entry and ask again", action: reset)
+                .buttonStyle(.link)
+                .font(.caption)
+        }
+        .padding(.top, 4)
     }
 }
 

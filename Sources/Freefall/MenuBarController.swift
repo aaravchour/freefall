@@ -13,6 +13,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         super.init()
         item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Freefall")
         menu.delegate = self
+        menu.autoenablesItems = false // items set isEnabled themselves
         item.menu = menu
         agent.onChange = { [weak self] in self?.refreshIcon() }
         refreshIcon()
@@ -41,8 +42,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         add("New Conversation", #selector(newConversation))
         menu.addItem(.separator())
 
+        let modelItem = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
+        let modelMenu = NSMenu()
+        for model in AgentSettings.models {
+            let entry = NSMenuItem(title: model.title, action: #selector(setModel(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = model.id
+            entry.state = agent.settings.model == model.id ? .on : .off
+            modelMenu.addItem(entry)
+        }
+        modelItem.submenu = modelMenu
+        menu.addItem(modelItem)
+
         let fast = add("Fast Mode (higher price)", #selector(toggleFastMode))
-        fast.state = agent.settings.fastMode ? .on : .off
+        fast.state = agent.settings.fastMode && agent.settings.fastModeAvailable ? .on : .off
+        fast.isEnabled = agent.settings.fastModeAvailable
+        if !agent.settings.fastModeAvailable { fast.toolTip = "Fast mode is only available with Opus 5.5." }
         let effortItem = NSMenuItem(title: "Effort", action: nil, keyEquivalent: "")
         let effortMenu = NSMenu()
         for effort in AgentSettings.efforts {
@@ -91,6 +106,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func toggleFastMode() { agent.settings.fastMode.toggle() }
     @objc private func showSetup() { onShowSetup?() }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func setModel(_ sender: NSMenuItem) {
+        guard let model = sender.representedObject as? String, model != agent.settings.model else { return }
+        agent.settings.model = model
+        // Thinking from one model can't be read by another, so start fresh.
+        agent.newConversation()
+    }
 
     @objc private func setEffort(_ sender: NSMenuItem) {
         if let effort = sender.representedObject as? String { agent.settings.effort = effort }

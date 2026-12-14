@@ -22,7 +22,7 @@ flowchart LR
     ORCH --> OVL[Overlay + status pill]
     ORCH --> TTS[Speech out]
   end
-  ORCH <-->|SSE over HTTPS| API[(Claude Messages API<br/>claude-opus-5-5<br/>computer_toolset_20260801)]
+  ORCH <-->|SSE over HTTPS| API[(Claude Messages API<br/>Haiku / Sonnet / Opus 5.5<br/>computer_toolset_20260801)]
 ```
 
 ## Code layout
@@ -64,14 +64,15 @@ utterance arrives
 
 Key rules:
 - **Every tool call gets an answer.** When a turn is cancelled, the next user message first answers any unanswered calls with "Not executed: the user interrupted before this ran."
-- **History is append-only.** Opus 5.5 checks that earlier thinking still matches the conversation, so Freefall never edits or prunes past messages. To keep requests small it **starts a new conversation** instead, after about 14 images or 3 minutes idle, and carries the last few utterances over as text.
+- **History is append-only.** Claude 5.5 models check that earlier thinking still matches the conversation, so Freefall never edits or prunes past messages. To keep requests small it **starts a new conversation** instead, after about 14 images or 3 minutes idle, and carries the last few utterances over as text.
 - **Prompt caching:** the system prompt and tools are byte-for-byte stable, with a cache breakpoint on the system block, and top-level automatic caching covers the growing history. Changing values such as the time and the overlay state go in the user message.
 - **Coordinates** are in the pixel space of the most recent screenshot. `ScreenGeometry` converts them in exactly one place.
 
 ## Speed
 
-- **Fast mode** (`speed: "fast"`) is on by default. On a 429 or a speed error, Freefall turns it off for 5 minutes.
-- **Effort** defaults to `low`. Opus 5.5's thinking can't be switched off, so effort is the latency control.
+- **Model** defaults to Claude Haiku 5.5 with `thinking: {type: "disabled"}`, the shortest pause before acting. Sonnet 5.5 sends `thinking: {type: "between_tools"}`. Opus 5.5 always thinks, so for it effort is the latency control. Haiku 5.5 has no server-side refusal fallback, so `fallbacks` is only sent to Sonnet and Opus.
+- **Fast mode** (`speed: "fast"`, Opus 5.5 only). On a 429 or a speed error, Freefall turns it off for 5 minutes.
+- **Effort** defaults to `low`.
 - **Several actions per reply**, each run as soon as its block finishes streaming.
 - **Screenshots are capped** at 1456 px on the long edge and about 1.15 MP, and sent as JPEG.
 - **Timing:** the time to the first block and the total time of every request are logged through `os.Logger` (subsystem `dev.freefall.app`) and shown in the menu.

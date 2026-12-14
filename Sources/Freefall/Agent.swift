@@ -167,7 +167,8 @@ final class Agent {
         var carried: [String] = []
         if conversation.needsReset() { carried = conversation.reset() }
         // Without these, every screenshot or click fails and the model just keeps retrying.
-        guard Permissions.screenRecording, Permissions.accessibility else {
+        let granted = await Permissions.freshStatus()
+        guard granted.screen, granted.accessibility else {
             log.error("Task not started: Screen Recording or Accessibility is missing")
             pill.setDetail("Freefall needs Screen Recording and Accessibility. Opening setup…")
             speaker.say("I need a couple of permissions first. I've opened the setup window.")

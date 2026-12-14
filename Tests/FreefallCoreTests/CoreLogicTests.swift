@@ -125,6 +125,7 @@ final class ConversationTests: XCTestCase {
 final class RequestBuilderTests: XCTestCase {
     func testBodyCarriesSpeedFallbacksEffortAndCaching() {
         var s = AgentSettings()
+        s.model = "claude-opus-5-5"
         let body = RequestBuilder.body(settings: s, messages: [])
         XCTAssertEqual(body["model"] as? String, "claude-opus-5-5")
         XCTAssertEqual(body["speed"] as? String, "fast")
@@ -174,5 +175,36 @@ final class RequestBuilderTests: XCTestCase {
         let token = RequestBuilder.headers(credential: .bearer("tok", source: "ant"), settings: s)
         XCTAssertEqual(token["authorization"], "Bearer tok")
         XCTAssertNil(token["x-api-key"])
+    }
+
+    func testSonnetTurnsThinkingOffAndSkipsFastMode() {
+        var settings = AgentSettings()
+        settings.model = "claude-sonnet-5-5"
+        settings.fastMode = true
+        let body = RequestBuilder.body(settings: settings, messages: [])
+        XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "between_tools")
+        XCTAssertNil(body["speed"])
+
+        var opusSettings = AgentSettings()
+        opusSettings.model = "claude-opus-5-5"
+        let opus = RequestBuilder.body(settings: opusSettings, messages: [])
+        XCTAssertNil(opus["thinking"])
+        XCTAssertEqual(opus["speed"] as? String, "fast")
+    }
+
+    func testHaikuIsDefaultWithThinkingOffAndNoFallbacks() {
+        let settings = AgentSettings()
+        XCTAssertEqual(settings.model, "claude-haiku-5-5")
+        let body = RequestBuilder.body(settings: settings, messages: [])
+        XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "disabled")
+        XCTAssertNil(body["speed"])
+        XCTAssertNil(body["fallbacks"])
+        XCTAssertNil(RequestBuilder.headers(credential: .apiKey("k"), settings: settings)["anthropic-beta"])
+    }
+
+    func testOldSavedSettingsFallBackToNewDefaults() throws {
+        // Settings saved before `version` existed decode as invalid, so the app uses the new defaults.
+        let old = #"{"model":"claude-opus-5-5","effort":"low","fastMode":true,"useFallbacks":true,"maxTokens":16000}"#
+        XCTAssertThrowsError(try JSONDecoder().decode(AgentSettings.self, from: Data(old.utf8)))
     }
 }

@@ -7,6 +7,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController!
     private var setup: SetupWindowController!
 
+    /// Clicking the Dock icon (shown while setup is open) brings the setup
+    /// window forward.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        setup.show()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         agent = Agent()
         menuBar = MenuBarController(agent: agent)
