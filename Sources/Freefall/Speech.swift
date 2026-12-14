@@ -43,8 +43,9 @@ final class SpeechListener {
     private var silenceTimer: Timer?
     private(set) var isRunning = false
 
-    /// Pause after speech before the utterance counts as finished.
-    var endOfSpeechDelay: TimeInterval = 0.8
+    /// Pause after speech before the utterance counts as finished. Long
+    /// enough that a breath mid-sentence doesn't split one command in two.
+    var endOfSpeechDelay: TimeInterval = 1.2
 
     var muted = false {
         didSet { sink.setMuted(muted) }
