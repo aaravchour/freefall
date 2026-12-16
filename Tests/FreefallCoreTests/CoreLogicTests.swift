@@ -200,6 +200,15 @@ final class RequestBuilderTests: XCTestCase {
         XCTAssertNil(body["speed"])
         XCTAssertNil(body["fallbacks"])
         XCTAssertNil(RequestBuilder.headers(credential: .apiKey("k"), settings: settings)["anthropic-beta"])
+        XCTAssertEqual((body["tool_choice"] as? [String: String])?["type"], "any")
+    }
+
+    func testOnlyHaikuForcesToolUse() {
+        var settings = AgentSettings()
+        for model in ["claude-sonnet-5-5", "claude-opus-5-5"] {
+            settings.model = model
+            XCTAssertNil(RequestBuilder.body(settings: settings, messages: [])["tool_choice"], model)
+        }
     }
 
     func testOldSavedSettingsFallBackToNewDefaults() throws {

@@ -88,6 +88,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let timing = NSMenuItem(title: agent.lastTiming, action: nil, keyEquivalent: "")
         timing.isEnabled = false
         menu.addItem(timing)
+        let detailed = add("Detailed Logging", #selector(toggleDetailedLogging))
+        detailed.state = agent.detailedLogging ? .on : .off
+        detailed.toolTip = "Writes what you say, what Freefall says and each action to the system log (category: detail)."
         menu.addItem(.separator())
         add("Quit Freefall", #selector(quit), key: "q")
     }
@@ -106,6 +109,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func toggleFastMode() { agent.settings.fastMode.toggle() }
     @objc private func showSetup() { onShowSetup?() }
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func toggleDetailedLogging() { agent.detailedLogging.toggle() }
 
     @objc private func setModel(_ sender: NSMenuItem) {
         guard let model = sender.representedObject as? String, model != agent.settings.model else { return }

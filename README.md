@@ -12,6 +12,7 @@ It runs on Claude through the Anthropic API, using the computer-use toolset, wit
 - **Interrupt and steer.** Start talking and Freefall takes your new instruction into account. Say "stop" and it stops immediately.
 - **Ignore chatter.** It's told that not everything said in the room is meant for it.
 - **Draw on screen.** Labels, boxes, arrows and sketches appear on a transparent layer over your desktop.
+- **Answers on screen, not out loud.** Replies appear in a card under the status bar and fade once you've had time to read them.
 - **Ask before it acts on anything irreversible.** Sending, buying, paying, deleting and posting need your spoken "yes".
 
 ## Requirements
@@ -143,6 +144,14 @@ Conversations reset automatically after about 14 screenshots or 3 minutes idle, 
 swift build          # debug build
 swift test           # unit tests for the core logic
 scripts/build-app.sh # signed .app in dist/
+```
+
+### Logs
+
+Freefall writes to the system log under the subsystem `dev.freefall.app`. By default it records timings and which tools ran, and hides what you say. To see everything, turn on **Detailed Logging** in the menu-bar menu. Freefall then also records what it heard, the messages it showed, each action's input and result, what is under each click, and every confirmation with your answer. Because that includes your speech and anything typed, it stays off unless you turn it on.
+
+```bash
+/usr/bin/log show --last 10m --predicate 'subsystem == "dev.freefall.app"' --style compact
 ```
 
 The code is split into two targets:

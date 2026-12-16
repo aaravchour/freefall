@@ -17,13 +17,22 @@ final class Agent {
     private let overlay = OverlayController()
     private let pill = StatusPill()
     private let speech = SpeechListener()
-    private let speaker = Speaker()
+    private let reply = ReplyBubble()
     private let screen = ScreenCapturer()
     private let actuator = Actuator()
     private let uiTree = UITreeReader()
     private let client = AnthropicClient()
     let credentials = CredentialProvider()
     private let log = Logger(subsystem: "dev.freefall.app", category: "agent")
+    private let detailLog = Logger(subsystem: "dev.freefall.app", category: "detail")
+
+    static let detailedLoggingKey = "detailedLogging"
+    /// Off by default: when on, what you say, what Freefall says and every
+    /// action's input are written to the system log unredacted.
+    var detailedLogging: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.detailedLoggingKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.detailedLoggingKey) }
+    }
 
     var settings = SettingsStore.load() {
         didSet { SettingsStore.save(settings) }
@@ -67,7 +76,6 @@ final class Agent {
         started = true
         speech.onPartial = { [weak self] text in self?.heardPartial(text) }
         speech.onFinal = { [weak self] text in self?.heardFinal(text) }
-        speaker.onSpeakingChanged = { [weak self] speaking in self?.speech.muted = speaking }
         setListening(true)
     }
 
@@ -102,8 +110,9 @@ final class Agent {
     }
 
     private func heardFinal(_ text: String) {
+        detail("Heard: \(text)")
         if pendingConfirmation != nil {
-            if let answer = SafetyRules.confirmationAnswer(text) { resolveConfirmation(answer) }
+            if let answer = SafetyRules.confirmationAnswer(text) { resolveConfirmation(answer, source: "spoken answer") }
             return
         }
         if SafetyRules.isStopCommand(text) {
@@ -120,8 +129,8 @@ final class Agent {
     func stopTask(reason: String) {
         turnTask?.cancel()
         turnTask = nil
-        resolveConfirmation(false)
-        speaker.stop()
+        resolveConfirmation(false, source: "task stopped")
+        reply.hide()
         overlay.showConfirmation(nil)
         phase = speech.isRunning ? .listening : .off
         pill.setDetail(reason)
@@ -162,7 +171,7 @@ final class Agent {
         }
         guard await credentials.current() != nil else {
             pill.setDetail("Sign in or add an API key from the menu bar icon.")
-            speaker.say("I'm not signed in yet. Use the menu bar icon to sign in.")
+            say("I'm not signed in yet. Use the menu bar icon to sign in.")
             return
         }
 
@@ -173,12 +182,13 @@ final class Agent {
         guard granted.screen, granted.accessibility else {
             log.error("Task not started: Screen Recording or Accessibility is missing")
             pill.setDetail("Freefall needs Screen Recording and Accessibility. Opening setup…")
-            speaker.say("I need a couple of permissions first. I've opened the setup window.")
+            say("I need a couple of permissions first. I've opened the setup window.")
             onNeedsSetup?()
             return
         }
         failedSteps = 0
         stepCount = 0
+        reply.hide()
         log.notice("Task: \(utterance, privacy: .private)")
         conversation.noteUtterance(utterance)
 
@@ -200,7 +210,7 @@ final class Agent {
             guard let outcome = await step() else { return }
             if !outcome { return }
         }
-        speaker.say("I've taken a lot of steps on this. Tell me if you want me to keep going.")
+        say("I've taken a lot of steps on this. Tell me if you want me to keep going.")
     }
 
     /// One model request. Returns true to keep looping, false when the turn is
@@ -263,6 +273,7 @@ final class Agent {
            !["screenshot", "zoom"].contains(last), let shot = try? await captureScreen() {
             results[results.count - 1] = ToolResults.appending(ToolResults.image(base64: shot.base64), to: results[results.count - 1])
         }
+        if !modelText.isEmpty { detail("Model text: \(modelText)") }
         conversation.addAssistant(accumulator.content)
         if !results.isEmpty { conversation.addUser(results) }
 
@@ -281,7 +292,7 @@ final class Agent {
             let reason = (errors.first?["content"] as? String) ?? "the same error"
             log.error("Stopping after 3 failed steps: \(reason, privacy: .public)")
             pill.setDetail("Stopped: actions keep failing (\(reason))")
-            speaker.say("I keep running into errors, so I've stopped. \(reason)")
+            say("I keep running into errors, so I've stopped. \(reason)")
             return false
         }
 
@@ -299,7 +310,7 @@ final class Agent {
         case "tool_use":
             return !results.isEmpty
         case "refusal":
-            speaker.say("Sorry, I can't help with that one.")
+            say("Sorry, I can't help with that one.")
             return false
         case "max_tokens":
             return !results.isEmpty
@@ -309,7 +320,7 @@ final class Agent {
     }
 
     private static let screenChangingTools: Set<String> = [ToolCatalog.openApp, ToolCatalog.pressElement]
-    private static let talkOnlyTools: Set<String> = [ToolCatalog.say, ToolCatalog.taskDone, ToolCatalog.overlayDraw, ToolCatalog.overlayClear]
+    private static let talkOnlyTools: Set<String> = [ToolCatalog.showMessage, ToolCatalog.taskDone, ToolCatalog.overlayDraw, ToolCatalog.overlayClear]
 
     private static let retryableNetworkErrors: Set<URLError.Code> = [
         .networkConnectionLost, .timedOut, .cannotConnectToHost, .secureConnectionFailed,
@@ -371,10 +382,10 @@ final class Agent {
         log.error("\(error.localizedDescription, privacy: .public)")
         if let api = error as? APIError, api.status == 401 {
             pill.setDetail("Not signed in, or the sign-in was rejected. Fix it from the menu bar icon.")
-            speaker.say("I couldn't sign in to the Claude API.")
+            say("I couldn't sign in to the Claude API.")
         } else {
             pill.setDetail("Error: \(error.localizedDescription)")
-            speaker.say("Something went wrong talking to the model.")
+            say("Something went wrong talking to the model.")
         }
     }
 
@@ -403,9 +414,11 @@ final class Agent {
             return ToolResults.result(for: call, content: "The tool input wasn't valid JSON.", isError: true)
         }
         let input = call["input"] as? JSONObject ?? [:]
+        detail("Action \(name) \(Self.json(input))")
         do {
             let content = try await perform(name, input, isComputer: call["toolset_name"] != nil)
             executedThisTurn.append(Self.describe(name, input))
+            if let text = content as? String { detail("Action \(name) result: \(text)") }
             return ToolResults.result(for: call, content: content)
         } catch is CancellationError {
             // A new utterance interrupted this turn; not a failure.
@@ -454,9 +467,9 @@ final class Agent {
             taskDone = true
             return "OK"
 
-        case ToolCatalog.say:
+        case ToolCatalog.showMessage:
             let text = input["text"] as? String ?? ""
-            if !text.isEmpty { speaker.say(text) }
+            if !text.isEmpty { say(text) }
             return "OK"
 
         case ToolCatalog.requestConfirmation:
@@ -577,6 +590,7 @@ final class Agent {
     }
 
     private func checkSafety(_ hit: UITreeReader.Hit, action: String, risky: Bool) async throws {
+        detail("Target: “\(hit.label)” in \(hit.bundleID ?? "unknown app")")
         if SafetyRules.isBlocked(bundleID: hit.bundleID) {
             throw ActionError("That's a protected app (a password manager or the Keychain); Freefall won't touch it.")
         }
@@ -592,11 +606,11 @@ final class Agent {
         let previousPhase = phase
         phase = .confirming
         overlay.showConfirmation("OK to \(summary)?  Say yes or no")
-        speaker.say("Should I \(summary)?")
+        detail("Asking to confirm: \(summary)")
         let approved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             pendingConfirmation = continuation
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-                self?.resolveConfirmation(false)
+                self?.resolveConfirmation(false, source: "no answer in 30 s")
             }
         }
         overlay.showConfirmation(nil)
@@ -605,13 +619,32 @@ final class Agent {
         return approved
     }
 
-    private func resolveConfirmation(_ approved: Bool) {
+    private func resolveConfirmation(_ approved: Bool, source: String) {
         guard let continuation = pendingConfirmation else { return }
         pendingConfirmation = nil
+        detail("Confirmation \(approved ? "approved" : "declined") (\(source))")
         continuation.resume(returning: approved)
     }
 
     // MARK: - Helpers
+
+    /// Replies are written on screen, never spoken.
+    private func say(_ text: String) {
+        detail("Shown: \(text)")
+        reply.show(text)
+    }
+
+    private func detail(_ message: @autoclosure () -> String) {
+        guard detailedLogging else { return }
+        let text = message()
+        detailLog.notice("\(text, privacy: .public)")
+    }
+
+    private static func json(_ value: JSONObject) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8) else { return "\(value)" }
+        return text
+    }
 
     private static func openApp(named name: String) async throws {
         let process = Process()

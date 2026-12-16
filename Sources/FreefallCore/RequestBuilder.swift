@@ -42,6 +42,11 @@ public struct AgentSettings: Codable, Equatable, Sendable {
 
     /// Claude Haiku 5.5 has no server-side refusal fallback and rejects `fallbacks`.
     public var fallbacksAvailable: Bool { model != "claude-haiku-5-5" }
+
+    /// Claude Haiku 5.5 accepts `tool_choice: any`, which makes every reply
+    /// tool calls only: no text to generate, and no text-only replies that
+    /// need another request. Sonnet 5.5 and Opus 5.5 reject forced tool use.
+    public var forcesToolUse: Bool { model == "claude-haiku-5-5" }
 }
 
 public enum RequestBuilder {
@@ -66,6 +71,7 @@ public enum RequestBuilder {
             "cache_control": ["type": "ephemeral"],
         ]
         if let thinking = settings.thinking { body["thinking"] = thinking }
+        if settings.forcesToolUse { body["tool_choice"] = ["type": "any"] }
         if settings.fastMode && settings.fastModeAvailable { body["speed"] = "fast" }
         if settings.useFallbacks && settings.fallbacksAvailable { body["fallbacks"] = "default" }
         return body

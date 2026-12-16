@@ -8,7 +8,7 @@ public enum ToolCatalog {
     public static let overlayDraw = "overlay_draw"
     public static let overlayClear = "overlay_clear"
     public static let openApp = "open_app"
-    public static let say = "say"
+    public static let showMessage = "show_message"
     public static let requestConfirmation = "request_confirmation"
     public static let taskDone = "task_done"
 
@@ -48,8 +48,8 @@ public enum ToolCatalog {
             custom(openApp,
                    "Open or switch to a Mac app by name, for example \"Safari\" or \"Photo Booth\". Faster than Spotlight.",
                    properties: ["name": ["type": "string"]]),
-            custom(say,
-                   "Speak a short sentence aloud to the user. This is the only way to talk to them; plain text replies are shown briefly but not spoken. Keep it to one short sentence and don't narrate routine steps.",
+            custom(showMessage,
+                   "Write a short message on the user's screen, in a card under Freefall's status bar. This is the only way to tell them something: answering a question, asking for something you need, or reporting a problem. Keep it short and don't narrate routine steps.",
                    properties: ["text": ["type": "string"]]),
             custom(requestConfirmation,
                    "Ask the user to approve an irreversible or outward-facing action (sending, posting, buying, paying, deleting, submitting) before doing it. Returns \"approved\" or \"denied\".",
