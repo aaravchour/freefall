@@ -25,7 +25,8 @@ final class AnthropicClient {
     func stream(body: JSONObject,
                 headers: [String: String],
                 onBlock: (JSONObject, Bool) async -> Void,
-                onText: (String) -> Void) async throws -> StreamAccumulator {
+                onText: (String) -> Void,
+                onToolInput: (String, String) -> Void = { _, _ in }) async throws -> StreamAccumulator {
         var request = URLRequest(url: RequestBuilder.endpoint)
         request.httpMethod = "POST"
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -60,6 +61,8 @@ final class AnthropicClient {
                 case let .textDelta(_, text):
                     if firstTextAt == nil { firstTextAt = ms() }
                     onText(text)
+                case let .toolInputDelta(_, name, partialJSON):
+                    onToolInput(name, partialJSON)
                 case .messageStopped:
                     break
                 }

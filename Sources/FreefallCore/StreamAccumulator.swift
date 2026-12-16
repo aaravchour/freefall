@@ -9,6 +9,9 @@ public final class StreamAccumulator {
         /// when the streamed input JSON could not be parsed.
         case blockCompleted(index: Int, block: JSONObject, inputValid: Bool)
         case textDelta(index: Int, text: String)
+        /// More of a tool call's input arrived. `partialJSON` is everything so
+        /// far, which is usually not yet valid JSON.
+        case toolInputDelta(index: Int, name: String, partialJSON: String)
         case messageStopped
     }
 
@@ -69,6 +72,8 @@ public final class StreamAccumulator {
                 block["signature"] = delta["signature"] as? String ?? ""
             case "input_json_delta":
                 partialJSON[index, default: ""] += delta["partial_json"] as? String ?? ""
+                outputs.append(.toolInputDelta(index: index, name: block["name"] as? String ?? "",
+                                               partialJSON: partialJSON[index] ?? ""))
             default:
                 break // citations and future delta types: nothing to rebuild
             }

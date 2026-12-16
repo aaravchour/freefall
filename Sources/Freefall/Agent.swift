@@ -53,6 +53,19 @@ final class Agent {
     private var taskDone = false
     private var stepCount = 0
 
+    // Starting before the user finishes talking: once the live transcript has
+    // been stable for a moment, the request goes out on that guess. Its actions
+    // wait until the final transcript confirms it; if the user keeps talking or
+    // says something else, the guess is cancelled and the history rolled back.
+    private var speculativeText: String?
+    private var speculationWaiters: [CheckedContinuation<Void, Never>] = []
+    private var speculationTimer: DispatchWorkItem?
+    private var speculationSnapshot: Conversation.Snapshot?
+    private var pendingRestore: Conversation.Snapshot?
+    private var abandonedTask: Task<Void, Never>?
+    private var latestPartial = ""
+    private static let speculationDelay: TimeInterval = 0.4
+
     private(set) var phase: Phase = .off {
         didSet { pill.setPhase(phase.rawValue); onChange?() }
     }
@@ -95,6 +108,7 @@ final class Agent {
                 pill.setDetail("Mic unavailable: \(error.localizedDescription)")
             }
         } else {
+            abandonSpeculation()
             speech.stop()
             phase = isBusy ? phase : .off
             pill.setDetail("⌃⌥Space to listen")
@@ -102,22 +116,95 @@ final class Agent {
     }
 
     private func heardPartial(_ text: String) {
+        latestPartial = text
         pill.setDetail("“\(text)”")
         // Explicit stop words interrupt immediately, mid-sentence.
         if isBusy, pendingConfirmation == nil, SafetyRules.isStopCommand(text) {
+            abandonSpeculation()
             stopTask(reason: "Stopped.")
+            return
         }
+        if let guess = speculativeText, Self.normalized(guess) != Self.normalized(text) {
+            abandonSpeculation() // still talking: the guess is out of date
+        }
+        scheduleSpeculation(text)
+    }
+
+    private func scheduleSpeculation(_ text: String) {
+        speculationTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.latestPartial == text, self.speculativeText == nil, !self.isBusy,
+                  self.pendingConfirmation == nil, !SafetyRules.isStopCommand(text) else { return }
+            self.startSpeculation(text)
+        }
+        speculationTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.speculationDelay, execute: work)
+    }
+
+    private func startSpeculation(_ text: String) {
+        detail("Starting early on: \(text)")
+        speculativeText = text
+        speculationSnapshot = nil
+        launch(utterance: text, note: nil, speculative: true)
+    }
+
+    /// The final transcript matched the guess: let its actions run.
+    private func confirmSpeculation() {
+        detail("Early start confirmed")
+        speculativeText = nil
+        let waiters = speculationWaiters
+        speculationWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    /// Cancels a guess that hasn't been confirmed. Nothing ran yet, so the
+    /// history only needs its unanswered user turn removed.
+    private func abandonSpeculation() {
+        guard speculativeText != nil else { return }
+        detail("Early start dropped")
+        speculativeText = nil
+        turnTask?.cancel()
+        abandonedTask = turnTask
+        turnTask = nil
+        pendingRestore = speculationSnapshot ?? pendingRestore
+        speculationSnapshot = nil
+        let waiters = speculationWaiters
+        speculationWaiters = []
+        waiters.forEach { $0.resume() }
+        phase = speech.isRunning ? .listening : .off
+    }
+
+    /// Holds a speculative turn's actions until the user has finished talking.
+    private func awaitGoAhead() async {
+        guard speculativeText != nil else { return }
+        await withCheckedContinuation { speculationWaiters.append($0) }
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.lowercased()
+            .filter { $0.isLetter || $0.isNumber || $0 == " " }
+            .split(separator: " ").joined(separator: " ")
     }
 
     private func heardFinal(_ text: String) {
         detail("Heard: \(text)")
+        speculationTimer?.cancel()
+        latestPartial = ""
         if pendingConfirmation != nil {
             if let answer = SafetyRules.confirmationAnswer(text) { resolveConfirmation(answer, source: "spoken answer") }
             return
         }
         if SafetyRules.isStopCommand(text) {
+            abandonSpeculation()
             if isBusy { stopTask(reason: "Stopped.") }
             return
+        }
+        if let guess = speculativeText {
+            if Self.normalized(guess) == Self.normalized(text) {
+                confirmSpeculation()
+                return
+            }
+            abandonSpeculation()
         }
         submit(text)
     }
@@ -127,6 +214,7 @@ final class Agent {
     /// Kill switch: cancel the request, answer any pending confirmation with no,
     /// and stop talking.
     func stopTask(reason: String) {
+        abandonSpeculation()
         turnTask?.cancel()
         turnTask = nil
         resolveConfirmation(false, source: "task stopped")
@@ -137,8 +225,10 @@ final class Agent {
     }
 
     func newConversation() {
+        abandonSpeculation()
         stopTask(reason: "Starting fresh.")
         _ = conversation.reset()
+        pendingRestore = nil
         overlay.clear()
     }
 
@@ -146,16 +236,28 @@ final class Agent {
     /// model is told which actions already ran before the interruption.
     private func submit(_ utterance: String) {
         var note: String?
-        let previous = turnTask
-        if let previous {
-            previous.cancel()
+        if turnTask != nil {
             note = executedThisTurn.isEmpty
                 ? "You were interrupted before taking any action in your last turn."
                 : "You were interrupted. These actions had already run: \(executedThisTurn.joined(separator: "; "))."
         }
+        launch(utterance: utterance, note: note, speculative: false)
+    }
+
+    /// Starts a turn once the previous one (or an abandoned guess) has wound
+    /// down, rolling back an abandoned guess's history first.
+    private func launch(utterance: String, note: String?, speculative: Bool) {
+        let previous = turnTask ?? abandonedTask
+        previous?.cancel()
+        abandonedTask = nil
         turnTask = Task { [weak self] in
             await previous?.value
             guard let self, !Task.isCancelled else { return }
+            if let restore = self.pendingRestore {
+                self.conversation.restore(restore)
+                self.pendingRestore = nil
+            }
+            if speculative { self.speculationSnapshot = self.conversation.snapshot }
             await self.run(utterance: utterance, note: note)
         }
     }
@@ -170,6 +272,8 @@ final class Agent {
             }
         }
         guard await credentials.current() != nil else {
+            await awaitGoAhead()
+            guard !Task.isCancelled else { return }
             pill.setDetail("Sign in or add an API key from the menu bar icon.")
             say("I'm not signed in yet. Use the menu bar icon to sign in.")
             return
@@ -180,6 +284,8 @@ final class Agent {
         // Without these, every screenshot or click fails and the model just keeps retrying.
         let granted = await Permissions.freshStatus()
         guard granted.screen, granted.accessibility else {
+            await awaitGoAhead()
+            guard !Task.isCancelled else { return }
             log.error("Task not started: Screen Recording or Accessibility is missing")
             pill.setDetail("Freefall needs Screen Recording and Accessibility. Opening setup…")
             say("I need a couple of permissions first. I've opened the setup window.")
@@ -217,7 +323,7 @@ final class Agent {
     /// done, nil when it was cancelled or failed.
     private func step() async -> Bool? {
         phase = .thinking
-        pill.setDetail(stepCount == 0 ? "" : "step \(stepCount + 1)")
+        if speculativeText == nil { pill.setDetail(stepCount == 0 ? "" : "step \(stepCount + 1)") }
         executedThisTurn = []
         taskDone = false
         stepCount += 1
@@ -238,6 +344,8 @@ final class Agent {
             accumulator = try await requestWithRetry(settings: settings) { block, valid in
                 if firstBlockAt == nil { firstBlockAt = Date() }
                 guard block["type"] as? String == "tool_use" else { return }
+                await self.awaitGoAhead()
+                if Task.isCancelled { return }
                 if batchFailed {
                     results.append(ToolResults.notExecuted(for: block))
                     return
@@ -255,7 +363,11 @@ final class Agent {
                 self.phase = .thinking
             } onText: { text in
                 self.modelText += text
-                self.pill.setDetail(self.modelText)
+            } onToolInput: { name, partial in
+                // Write the message on screen as the model types it.
+                guard name == ToolCatalog.showMessage, self.speculativeText == nil,
+                      let text = PartialJSON.string("text", in: partial) else { return }
+                self.reply.show(text, final: false)
             }
         } catch is CancellationError {
             return nil
@@ -328,7 +440,8 @@ final class Agent {
 
     private func requestWithRetry(settings: AgentSettings,
                                   onBlock: (JSONObject, Bool) async -> Void,
-                                  onText: (String) -> Void) async throws -> StreamAccumulator {
+                                  onText: (String) -> Void,
+                                  onToolInput: (String, String) -> Void) async throws -> StreamAccumulator {
         var settings = settings
         var streamedAnything = false
         let onBlock: (JSONObject, Bool) async -> Void = { block, valid in
@@ -343,7 +456,7 @@ final class Agent {
             do {
                 let body = RequestBuilder.body(settings: settings, messages: conversation.messages)
                 let headers = RequestBuilder.headers(credential: credential, settings: settings)
-                return try await client.stream(body: body, headers: headers, onBlock: onBlock, onText: onText)
+                return try await client.stream(body: body, headers: headers, onBlock: onBlock, onText: onText, onToolInput: onToolInput)
             } catch let error as URLError where attempt < 2 && !streamedAnything && Self.retryableNetworkErrors.contains(error.code) {
                 // Usually a pooled connection that went stale (for example after an
                 // interrupted request). Nothing ran yet, so sending again is safe.
@@ -415,6 +528,7 @@ final class Agent {
         }
         let input = call["input"] as? JSONObject ?? [:]
         detail("Action \(name) \(Self.json(input))")
+        if name != ToolCatalog.showMessage { pill.setDetail(Self.activity(name, input)) }
         do {
             let content = try await perform(name, input, isComputer: call["toolset_name"] != nil)
             executedThisTurn.append(Self.describe(name, input))
@@ -586,6 +700,9 @@ final class Agent {
 
     private func checkPointer(_ point: CGPoint, action: String, risky: Bool) async throws {
         guard let hit = UITreeReader.hitTest(point) else { return }
+        if !hit.label.isEmpty, action.hasSuffix("click") {
+            pill.setDetail("Clicking “\(hit.label.prefix(40))”")
+        }
         try await checkSafety(hit, action: "click “\(hit.label)”", risky: risky)
     }
 
@@ -678,6 +795,43 @@ final class Agent {
             return "\(name) at \(coordinate.map { "\($0.intValue)" }.joined(separator: ","))"
         }
         return name
+    }
+
+    /// What the status pill shows while an action runs.
+    private static func activity(_ name: String, _ input: JSONObject) -> String {
+        let text = String((input["text"] as? String ?? "").prefix(40))
+        switch name {
+        case "left_click", "right_click", "middle_click", "double_click", "triple_click": return "Clicking"
+        case "left_click_drag": return "Dragging"
+        case "mouse_move": return "Moving the pointer"
+        case "type": return "Typing “\(text)”"
+        case "key": return "Pressing \(keyLabel(text))"
+        case "hold_key": return "Holding \(keyLabel(text))"
+        case "scroll": return "Scrolling \(input["scroll_direction"] as? String ?? "down")"
+        case "wait": return "Waiting \((input["duration"] as? NSNumber)?.stringValue ?? "1") s"
+        case "screenshot", "zoom": return "Looking at the screen"
+        case ToolCatalog.openApp: return "Opening \(input["name"] as? String ?? "an app")"
+        case ToolCatalog.readUI: return "Reading the window"
+        case ToolCatalog.pressElement: return "Pressing a button"
+        case ToolCatalog.overlayDraw: return "Drawing"
+        case ToolCatalog.overlayClear: return "Clearing the drawing"
+        case ToolCatalog.requestConfirmation: return "Asking first"
+        case ToolCatalog.taskDone: return "Done"
+        default: return name
+        }
+    }
+
+    /// "super+shift+t" → "⌘⇧T".
+    private static func keyLabel(_ combo: String) -> String {
+        let symbols = ["super": "⌘", "cmd": "⌘", "command": "⌘", "meta": "⌘", "ctrl": "⌃", "control": "⌃",
+                       "alt": "⌥", "option": "⌥", "shift": "⇧", "return": "↩", "enter": "↩", "tab": "⇥",
+                       "escape": "⎋", "esc": "⎋", "backspace": "⌫", "delete": "⌦", "space": "Space",
+                       "up": "↑", "down": "↓", "left": "←", "right": "→"]
+        return combo.split(separator: " ").map { chord in
+            chord.split(separator: "+").map { part in
+                symbols[part.lowercased()] ?? (part.count == 1 ? part.uppercased() : part.capitalized)
+            }.joined()
+        }.joined(separator: " ")
     }
 
     private static let clock: DateFormatter = {

@@ -12,7 +12,7 @@ It runs on Claude through the Anthropic API, using the computer-use toolset, wit
 - **Interrupt and steer.** Start talking and Freefall takes your new instruction into account. Say "stop" and it stops immediately.
 - **Ignore chatter.** It's told that not everything said in the room is meant for it.
 - **Draw on screen.** Labels, boxes, arrows and sketches appear on a transparent layer over your desktop.
-- **Answers on screen, not out loud.** Replies appear in a card under the status bar and fade once you've had time to read them.
+- **Answers on screen, not out loud.** Replies stream word by word into a card under the status bar and fade once you've had time to read them. The status bar shows each action live: "Typing “youtube.com”", "Pressing ⌘T", "Clicking “Like”".
 - **Ask before it acts on anything irreversible.** Sending, buying, paying, deleting and posting need your spoken "yes".
 
 ## Requirements
@@ -101,7 +101,7 @@ mic ─▶ on-device speech-to-text ─▶ orchestrator ◀──▶ Claude (str
 ```
 
 1. Your speech is transcribed **on your Mac** (Apple's Speech framework, on-device mode).
-2. When you stop talking, Freefall sends your words and a screenshot to Claude. The prompt cache keeps the unchanging system prompt and tool definitions cheap.
+2. As soon as your words stop changing for 0.4 s, Freefall sends them and a screenshot to Claude, while you may still be finishing. The actions wait until you've actually stopped talking (1.2 s of silence) and run then if your final words match; if you kept going, the early request is dropped and your full sentence is sent instead. The prompt cache keeps the unchanging system prompt and tool definitions cheap.
 3. Claude replies with actions. Freefall **runs each action as soon as it finishes streaming**, without waiting for the rest of the reply, and Claude often sends several actions at once.
 4. After each batch, Freefall attaches a fresh screenshot and the loop continues until the task is done.
 5. If you speak mid-task, the in-flight request is cancelled and your new words go to Claude, along with the list of actions that already ran.

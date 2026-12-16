@@ -77,6 +77,8 @@ Key rules:
 - **Several actions per reply**, each run as soon as its block finishes streaming. The prompt asks the model to plan the whole sequence up front.
 - **`task_done`** lets the model finish a task in the same reply as its last action, saving the extra request that would only confirm it. Each request costs a few seconds before the first token, so round trips dominate latency.
 - **End of speech** is a 1.2 s pause, so a breath mid-sentence doesn't split one command into two tasks.
+- **Early start:** once the live transcript has been stable for 0.4 s, the request goes out on that guess. Its tool calls are held until the final transcript arrives; if it matches (ignoring case and punctuation) they run at once, otherwise the request is cancelled and the unanswered user turn is rolled back before the real one is sent. This hides most of the model's response time inside the end-of-speech pause.
+- **Live output:** `show_message` input streams in (`eager_input_streaming`), and `PartialJSON` decodes the growing `text` value so the reply card fills in as the model writes. The status pill names each action as it runs.
 - **Screenshots are capped** at 1456 px on the long edge and about 1.15 MP, and sent as JPEG.
 - **Timing:** the time to the first block and the total time of every request are logged through `os.Logger` (subsystem `dev.freefall.app`) and shown in the menu.
 

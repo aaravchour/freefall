@@ -39,10 +39,12 @@ final class ReplyBubble {
         panel.contentView = background
     }
 
-    /// Shows `text`, replacing any reply already on screen.
-    func show(_ text: String) {
+    /// Shows `text`, replacing any reply already on screen. While the model is
+    /// still writing, call it with `final: false` as the text grows; the card
+    /// stays up until the final call starts its reading timer.
+    func show(_ text: String, final: Bool = true) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, text != label.stringValue || final else { return }
         label.stringValue = text
 
         let textWidth = Self.width - Self.padding * 2
@@ -54,16 +56,20 @@ final class ReplyBubble {
         background.frame = NSRect(x: 0, y: 0, width: Self.width, height: height)
         label.frame = NSRect(x: Self.padding, y: Self.padding, width: textWidth, height: textHeight)
 
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            panel.animator().alphaValue = 1
+        hideWork?.cancel()
+        hideWork = nil
+        if !panel.isVisible || panel.alphaValue < 1 {
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.15
+                panel.animator().alphaValue = 1
+            }
         }
+        guard final else { return }
 
         // About 200 words a minute, at least 4 s and at most 20 s on screen.
         let words = text.split(whereSeparator: \.isWhitespace).count
         let seconds = min(20, max(4, Double(words) * 0.3 + 2))
-        hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.hide() }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)

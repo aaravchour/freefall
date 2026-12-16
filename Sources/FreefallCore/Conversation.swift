@@ -54,6 +54,22 @@ public struct Conversation {
         }
     }
 
+    /// The state to return to if a speculative turn is abandoned.
+    public struct Snapshot {
+        fileprivate let messages: [JSONObject]
+        fileprivate let utterances: [String]
+    }
+
+    public var snapshot: Snapshot { Snapshot(messages: messages, utterances: utterances) }
+
+    /// Undo a turn that started on a guess of what the user said and was
+    /// abandoned before the model answered. Only unanswered user input is
+    /// dropped this way, so no earlier reply is ever edited.
+    public mutating func restore(_ snapshot: Snapshot) {
+        messages = snapshot.messages
+        utterances = snapshot.utterances
+    }
+
     /// Images anywhere in the history, including inside tool results.
     public var imageCount: Int {
         messages.reduce(0) { total, message in
